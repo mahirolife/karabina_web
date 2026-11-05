@@ -31,7 +31,15 @@
       "mcp__supabase__get_edge_function",
       "Bash(open *)",
       "Bash(git add *)",
-      "Bash(git commit -m ' *)"
+      "Bash(git commit -m ' *)",
+      "Bash(magick --version)",
+      "Bash(npx --yes sharp-cli --version)",
+      "Bash(npx sharp-cli *)",
+      "Bash(identify /Users/mahiroyamakawa/Desktop/karabina_web-main/public/favicon.png)",
+      "Bash(sips -g pixelWidth -g pixelHeight /Users/mahiroyamakawa/Desktop/karabina_web-main/public/favicon.png)",
+      "Read(//private/tmp/**)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\\\\n\" http://localhost:3000)",
+      "Bash(git -C /Users/mahiroyamakawa/Desktop/karabina_web-main push origin main)"
     ]
   },
   "enableAllProjectMcpServers": true,
