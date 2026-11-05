@@ -19,7 +19,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ChevronLeft, ChevronRight, BookOpen, Users, AlertCircle,
-  Calendar as CalendarIcon, X, Plus, Store, Lock, LockOpen,
+  Calendar as CalendarIcon, CalendarDays, X, Plus, Store, Lock, LockOpen,
   Phone, Mail, GripHorizontal, Clock, UtensilsCrossed,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -28,6 +28,8 @@ import { supabase } from '../lib/supabase';
 import type { Reservation, TableAssignment, TableGraph } from '../lib/types';
 import { buildTableGraph, physicalTables, assignmentMode } from '../lib/tableGraph';
 import { assignCycle } from '../lib/assignTables';
+import { comfortSeatsPerCycle } from '../lib/weekSummary';
+import WeekOverview from '../components/WeekOverview';
 
 // Returns true if `asgTable` (e.g. '6+7', '1A') belongs to whiteboard block `blockTable` (e.g. '6', '1')
 function assignmentMatchesBlock(asgTable: string, blockTable: string): boolean {
@@ -106,8 +108,8 @@ const COURSE_COLORS = {
   premium: { bg: 'bg-orange-200', text: 'text-orange-900', border: 'border-orange-500' },
 } as const;
 const COURSE_LABELS = {
-  casual:  'コース ¥8k',
-  premium: 'コース ¥12k',
+  casual:  'コース ¥8,000',
+  premium: 'コース ¥12,000',
 } as const;
 
 function generateSlots(startH: number, startM: number, endH: number, endM: number, cycle: 1 | 2): Array<{ time: string; cycle: 1 | 2 }> {
@@ -133,9 +135,8 @@ export default function StaffDashboard() {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [tableAssignments, setTableAssignments] = useState<TableAssignment[]>([]);
   const [tableGraph, setTableGraph] = useState<TableGraph | null>(null);
-  const [partyOfOneEnabled, setPartyOfOneEnabled] = useState(false);
   const [closedDates, setClosedDates] = useState<string[]>([]);
-  const [viewMode, setViewMode] = useState<'whiteboard' | 'book' | 'new'>(isMobile ? 'book' : 'whiteboard');
+  const [viewMode, setViewMode] = useState<'whiteboard' | 'book' | 'new' | 'week'>(isMobile ? 'book' : 'whiteboard');
   const [allUpcoming, setAllUpcoming] = useState<Reservation[]>([]);
   const [cancelledForDate, setCancelledForDate] = useState<Reservation[]>([]);
   const [mobileCancelledOpen, setMobileCancelledOpen] = useState(false);
@@ -193,19 +194,14 @@ export default function StaffDashboard() {
 
   useEffect(() => {
     const fetchConfig = async () => {
-      const [tablesRes, combinationsRes, settingsRes, closedRes] = await Promise.all([
+      const [tablesRes, combinationsRes, closedRes] = await Promise.all([
         supabase.from('tables').select('*'),
         supabase.from('table_combinations').select('*'),
-        supabase.from('restaurant_settings')
-          .select('setting_value')
-          .eq('setting_name', 'party_of_one_enabled')
-          .maybeSingle(),
         supabase.from('closed_dates').select('date'),
       ]);
       if (tablesRes.data && combinationsRes.data) {
         setTableGraph(buildTableGraph(tablesRes.data, combinationsRes.data));
       }
-      setPartyOfOneEnabled(settingsRes.data?.setting_value ?? false);
       if (closedRes.data) {
         setClosedDates(closedRes.data.map((d: { date: string }) => d.date));
       }
@@ -310,15 +306,6 @@ export default function StaffDashboard() {
       ? res.course_guest_count * (res.course_menu === 'premium' ? 12000 : 8000)
       : res.party_size * 3000;
     setChargeAmountYen(amt);
-  };
-
-  const togglePartyOfOne = async () => {
-    const newValue = !partyOfOneEnabled;
-    const { error } = await supabase
-      .from('restaurant_settings')
-      .update({ setting_value: newValue })
-      .eq('setting_name', 'party_of_one_enabled');
-    if (!error) setPartyOfOneEnabled(newValue);
   };
 
   const toggleStatus = async (id: string) => {
@@ -489,10 +476,6 @@ export default function StaffDashboard() {
       const cycleNum = modalCycle;
       const dateStr = format(selectedDate, 'yyyy-MM-dd');
       const partySize = parseInt(formData.get('guests') as string);
-      if (partySize === 1 && !partyOfOneEnabled) {
-        setAddError('1名予約は現在受け付けていません。');
-        return;
-      }
       const cycleReservations = reservations.filter(r => r.cycle === cycleNum);
       // isSlotAdd = staff explicitly clicked a table; skip algorithmic gate and allow override.
       if (!isSlotAdd) {
@@ -620,13 +603,14 @@ export default function StaffDashboard() {
     >
       {/* HEADER */}
       <header className="bg-white border-b border-brown/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shadow-sm shrink-0 md:px-6 md:py-3 md:flex-nowrap">
-        <div className="flex items-center gap-4">
-          <h1 className="text-xl font-bold tracking-tighter uppercase">Karabina スタッフ用</h1>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 w-full md:w-auto md:justify-start md:gap-x-4 md:flex-nowrap">
+          <h1 className="text-base font-bold tracking-tighter uppercase whitespace-nowrap md:text-xl">Karabina スタッフ用</h1>
           <div className="h-6 w-px bg-brown/10 mx-2 hidden sm:block" />
-          <div className="flex items-center gap-2 bg-cream/50 p-1 rounded-full border border-brown/5">
+          {viewMode !== 'week' && (
+          <div className="flex items-center bg-cream/50 p-0.5 rounded-full border border-brown/5 md:gap-2 md:p-1">
             <button
               onClick={() => setSelectedDate(d => subDays(d, 1))}
-              className="p-1 flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 hover:bg-brown/20 rounded-full transition-all active:scale-95"
+              className="p-1 flex items-center justify-center min-w-8 min-h-[44px] md:min-w-0 md:min-h-0 hover:bg-brown/20 rounded-full transition-all active:scale-95"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -638,44 +622,27 @@ export default function StaffDashboard() {
                 exit={{ y: -5, opacity: 0 }}
                 transition={{ duration: 0.2 }}
                 onClick={() => { setIsCalendarOpen(true); setCalendarMonth(selectedDate); }}
-                className="text-sm font-mono font-bold px-4 py-1 hover:bg-brown/10 hover:shadow-inner rounded-full transition-all flex items-center gap-2 min-w-[180px] min-h-[44px] md:min-h-0 justify-center active:scale-[0.98]"
+                className={cn("text-sm font-mono font-bold px-1 py-1 hover:bg-brown/10 hover:shadow-inner rounded-full transition-all flex items-center gap-1.5 whitespace-nowrap min-h-[44px] md:px-4 md:gap-2 md:min-w-[180px] md:min-h-0 justify-center active:scale-[0.98]", isMobile && isClosed && "text-red-600")}
               >
-                <CalendarIcon className="w-3.5 h-3.5 opacity-60" />
-                {format(selectedDate, 'yyyy年 MM月 dd日', { locale: ja })}
-                {isClosed && <span className="text-[10px] bg-red-500 text-white px-1.5 rounded-full">定休日</span>}
-                {isLoading && <span className="text-[10px] opacity-40 animate-pulse ml-1">読込中</span>}
+                {!isMobile && <CalendarIcon className="w-3.5 h-3.5 opacity-60" />}
+                {format(selectedDate, isMobile ? 'M/d (E)' : 'yyyy年 MM月 dd日', { locale: ja })}
+                {!isMobile && isClosed && <span className="text-[10px] bg-red-500 text-white px-1.5 rounded-full">定休日</span>}
+                {!isMobile && isLoading && <span className="text-[10px] opacity-40 animate-pulse ml-1">読込中</span>}
               </motion.button>
             </AnimatePresence>
             <button
               onClick={() => setSelectedDate(d => addDays(d, 1))}
-              className="p-1 flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 hover:bg-brown/20 rounded-full transition-all active:scale-95"
+              className="p-1 flex items-center justify-center min-w-8 min-h-[44px] md:min-w-0 md:min-h-0 hover:bg-brown/20 rounded-full transition-all active:scale-95"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 md:flex-nowrap">
           {!isMobile && (
             <>
-              <button
-                onClick={togglePartyOfOne}
-                className={cn(
-                  "px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 border active:scale-95",
-                  partyOfOneEnabled
-                    ? "bg-green-50 text-green-700 border-green-200 hover:bg-green-100"
-                    : "bg-white text-brown/50 border-brown/10 hover:bg-brown/5"
-                )}
-              >
-                1名予約
-                <span className={cn(
-                  "text-[10px] font-bold px-1.5 py-0.5 rounded",
-                  partyOfOneEnabled ? "bg-green-600 text-white" : "bg-brown/10 text-brown/40"
-                )}>
-                  {partyOfOneEnabled ? 'ON' : 'OFF'}
-                </span>
-              </button>
-              <div className="h-6 w-px bg-brown/10" />
               <button
                 onClick={() => { setIsHolidayModalOpen(true); setCalendarMonth(selectedDate); }}
                 className="px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 bg-white text-brown border border-brown/10 hover:bg-brown/5 hover:border-brown/30 hover:shadow-sm active:scale-95"
@@ -686,13 +653,15 @@ export default function StaffDashboard() {
               <div className="h-6 w-px bg-brown/10 mx-1" />
             </>
           )}
-          <button
-            onClick={() => setIsAddingRes({ tableName: null, cycle: 1 })}
-            className="px-4 py-2 rounded-lg text-sm font-bold transition-all active:scale-95 bg-brown text-cream hover:shadow-md flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0"
-          >
-            <Plus className="w-4 h-4" />
-            予約追加
-          </button>
+          {viewMode !== 'week' && (
+            <button
+              onClick={() => setIsAddingRes({ tableName: null, cycle: 1 })}
+              className="px-4 py-2 rounded-lg text-sm font-bold transition-all active:scale-95 bg-brown text-cream hover:shadow-md flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-0"
+            >
+              <Plus className="w-4 h-4" />
+              予約追加
+            </button>
+          )}
           {!isMobile && (
             <>
               <div className="h-6 w-px bg-brown/10 mx-1" />
@@ -705,18 +674,28 @@ export default function StaffDashboard() {
               >
                 ホワイトボード
               </button>
-              <button
-                onClick={() => setViewMode('book')}
-                className={cn(
-                  "px-4 py-2 rounded-lg text-sm font-bold transition-all inline-flex items-center gap-2 active:scale-95",
-                  viewMode === 'book' ? "bg-brown text-cream shadow-md" : "bg-white text-brown border border-transparent hover:bg-brown/5 hover:border-brown/10"
-                )}
-              >
-                <BookOpen className="w-4 h-4" />
-                予約帳
-              </button>
             </>
           )}
+          <button
+            onClick={() => setViewMode('book')}
+            className={cn(
+              "px-4 py-2 rounded-lg text-sm font-bold transition-all inline-flex items-center gap-2 active:scale-95 min-h-[44px] md:min-h-0",
+              viewMode === 'book' ? "bg-brown text-cream shadow-md" : "bg-white text-brown border border-transparent hover:bg-brown/5 hover:border-brown/10"
+            )}
+          >
+            <BookOpen className="w-4 h-4" />
+            予約帳
+          </button>
+          <button
+            onClick={() => setViewMode('week')}
+            className={cn(
+              "px-4 py-2 rounded-lg text-sm font-bold transition-all inline-flex items-center gap-2 active:scale-95 min-h-[44px] md:min-h-0",
+              viewMode === 'week' ? "bg-brown text-cream shadow-md" : "bg-white text-brown border border-transparent hover:bg-brown/5 hover:border-brown/10"
+            )}
+          >
+            <CalendarDays className="w-4 h-4" />
+            週間
+          </button>
           <button
             onClick={() => setViewMode('new')}
             className={cn(
@@ -1428,7 +1407,7 @@ export default function StaffDashboard() {
 
         <div className="absolute inset-x-1 inset-y-1 bg-white/40 border-2 border-brown/5 rounded-xl shadow-xl overflow-hidden backdrop-blur-sm">
           <AnimatePresence>
-            {isClosed && (
+            {isClosed && viewMode !== 'week' && (
               <motion.div
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 className="absolute inset-0 z-10 bg-[#f8f5f2]/80 flex flex-col items-center justify-center text-center p-8 backdrop-blur-[2px]"
@@ -1660,6 +1639,20 @@ export default function StaffDashboard() {
                 />
                 </div>
               </motion.div>
+            ) : viewMode === 'week' ? (
+              <motion.div
+                key="week"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                className="absolute inset-0 p-4 overflow-y-auto md:p-6 lg:p-8"
+              >
+                <WeekOverview
+                  closedDates={closedDates}
+                  comfortSeats={tableGraph ? comfortSeatsPerCycle(tableGraph.tables) : 0}
+                  onOpenDate={date => { setSelectedDate(parseISO(date)); setViewMode('book'); }}
+                />
+              </motion.div>
             ) : viewMode === 'new' ? (
               <motion.div
                 key="new"
@@ -1724,11 +1717,13 @@ export default function StaffDashboard() {
       </main>
 
       <footer className="bg-white border-t border-brown/5 px-4 py-2 flex flex-wrap items-center justify-between gap-1 text-xs font-mono tracking-widest shrink-0 md:px-8">
-        <div className="flex gap-4 md:gap-8 font-bold">
-          <span>合計人数: {totalGuests}名</span>
-          <span>1部: {cycle1Guests}名</span>
-          <span>2部: {cycle2Guests}名</span>
-        </div>
+        {viewMode !== 'week' ? (
+          <div className="flex gap-4 md:gap-8 font-bold">
+            <span>合計人数: {totalGuests}名</span>
+            <span>1部: {cycle1Guests}名</span>
+            <span>2部: {cycle2Guests}名</span>
+          </div>
+        ) : <div />}
         <div className="opacity-40 hidden md:block">
           Karabina Operations Center v1.1
         </div>
