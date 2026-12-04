@@ -25,6 +25,24 @@ function localToday(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// Same-day online bookings close at this time (Japan time). After it, guests must call.
+const SAME_DAY_CUTOFF = '17:30';
+const RESTAURANT_PHONE = '0136-50-2850';
+const SAME_DAY_CLOSED_MSG = `For reservations for today, please call ${RESTAURANT_PHONE}. / 本日のご予約はお電話にて承ります。${RESTAURANT_PHONE}`;
+
+// Uses Asia/Tokyo explicitly — many guests' devices are set to a foreign timezone.
+function isSameDayCutoffPassed(dateStr: string): boolean {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date()).map(p => [p.type, p.value])
+  );
+  const jstToday = `${parts.year}-${parts.month}-${parts.day}`;
+  const jstNow = `${parts.hour}:${parts.minute}`;
+  return dateStr === jstToday && jstNow >= SAME_DAY_CUTOFF;
+}
+
 const MAX_BOOKING_DATE = (() => {
   const d = new Date();
   d.setMonth(d.getMonth() + 3);
@@ -81,6 +99,7 @@ export default function BookingPage() {
   const [error, setError] = useState<string | null>(null);
   const [graph, setGraph] = useState<TableGraph | null>(null);
   const [isDateClosed, setIsDateClosed] = useState(false);
+  const [isSameDayClosed, setIsSameDayClosed] = useState(false);
   const [closedDates, setClosedDates] = useState<string[]>([]);
   const paymentFormRef = React.useRef<SquarePaymentFormHandle>(null);
   const [courseCapacityUsed, setCourseCapacityUsed] = useState<Record<1|2, number>>({1: 0, 2: 0});
@@ -110,6 +129,7 @@ export default function BookingPage() {
     let cancelled = false;
 
     setIsDateClosed(false);
+    setIsSameDayClosed(false);
 
     if (!formData.date || !formData.partySize) {
       setSlotAvailability(DEFAULT_SLOT_AVAILABILITY);
@@ -132,6 +152,12 @@ export default function BookingPage() {
 
         if (closedDateRes.data) {
           setIsDateClosed(true);
+          setSlotAvailability({ '18:00': false, '20:00': false, '20:30': false, '21:00': false });
+          return;
+        }
+
+        if (isSameDayCutoffPassed(formData.date)) {
+          setIsSameDayClosed(true);
           setSlotAvailability({ '18:00': false, '20:00': false, '20:30': false, '21:00': false });
           return;
         }
@@ -361,6 +387,10 @@ export default function BookingPage() {
 
       if (formData.date > MAX_BOOKING_DATE) {
         setError('Reservations cannot be made more than 3 months in advance. / 3ヶ月以上先のご予約はお受けできません。');
+        return;
+      }
+      if (isSameDayCutoffPassed(formData.date)) {
+        setError(SAME_DAY_CLOSED_MSG);
         return;
       }
       const selectedMonth = parseISO(formData.date).getMonth();
@@ -771,7 +801,7 @@ export default function BookingPage() {
                                   {time}
                                 </button>
                                 {!available && !isCheckingAvailability && (
-                                  <span className="text-[10px] text-orange/70 font-medium">Not available / 満席</span>
+                                  <span className="text-[10px] text-orange/70 font-medium">{isSameDayClosed ? 'Call us / お電話ください' : 'Not available / 満席'}</span>
                                 )}
                               </div>
                             );
@@ -803,7 +833,7 @@ export default function BookingPage() {
                                   {time}
                                 </button>
                                 {!available && !isCheckingAvailability && (
-                                  <span className="text-[10px] text-orange/70 font-medium">Not available / 満席</span>
+                                  <span className="text-[10px] text-orange/70 font-medium">{isSameDayClosed ? 'Call us / お電話ください' : 'Not available / 満席'}</span>
                                 )}
                               </div>
                             );
@@ -818,7 +848,13 @@ export default function BookingPage() {
                         <p className="opacity-80">この日は定休日です。別の日程をお選びください。</p>
                       </div>
                     )}
-                    {!isCheckingAvailability && !isDateClosed && Object.values(slotAvailability).every(v => !v) && (
+                    {!isCheckingAvailability && isSameDayClosed && (
+                      <div className="text-sm text-orange font-medium mt-1 space-y-0.5">
+                        <p>For reservations for today, please call <a href={`tel:${RESTAURANT_PHONE.replace(/-/g, '')}`} className="underline font-bold">{RESTAURANT_PHONE}</a>.</p>
+                        <p className="opacity-80">本日のご予約はお電話にて承ります。<a href={`tel:${RESTAURANT_PHONE.replace(/-/g, '')}`} className="underline font-bold">{RESTAURANT_PHONE}</a></p>
+                      </div>
+                    )}
+                    {!isCheckingAvailability && !isDateClosed && !isSameDayClosed && Object.values(slotAvailability).every(v => !v) && (
                       <div className="text-sm text-orange font-medium mt-1 space-y-0.5">
                         <p>No availability for {formData.partySize} {parseInt(formData.partySize) === 1 ? 'guest' : 'guests'} on this date. Please try another date.</p>
                         <p className="opacity-80">{formData.partySize}名様のご利用可能な席がございません。別の日程をお選びください。</p>
