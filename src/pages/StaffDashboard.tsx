@@ -157,6 +157,7 @@ export default function StaffDashboard() {
   const chargedIdsRef = useRef(new Set<string>());
   const [cancelledHeight, setCancelledHeight] = useState(120);
   const [reassignMode, setReassignMode] = useState(false);
+  const [reassignError, setReassignError] = useState<string | null>(null);
   const [timeChangeMode, setTimeChangeMode] = useState(false);
   const [courseEditMode, setCourseEditMode] = useState(false);
   const [courseEditValue, setCourseEditValue] = useState<'' | 'casual' | 'premium'>('');
@@ -177,6 +178,7 @@ export default function StaffDashboard() {
 
   useEffect(() => {
     setReassignMode(false);
+    setReassignError(null);
     setTimeChangeMode(false);
     setCourseEditMode(false);
     setEditField(null);
@@ -365,35 +367,66 @@ export default function StaffDashboard() {
 
       const modeA = getMode(targetTableName, res.party_size);
       const modeB = getMode(sourceTableName, otherRes.party_size);
+      const srcAsg = existingAsg!;
 
-      await supabase.from('table_assignments').update({
-        table_name: targetTableName,
-        physical_table_name: physicalTables(targetTableName)[0],
-        assignment_mode: modeA,
-        requires_staff_review: modeA === 'improvised',
-        was_reassigned: true,
-      }).eq('id', existingAsg!.id);
+      // table_assignments has unique indexes on (table_name, date, cycle) and
+      // (physical_table_name, date, cycle), so A and B may never share a table,
+      // even momentarily. Free A's table first, move B into it, then re-insert A.
+      const { error: delErr } = await supabase.from('table_assignments').delete().eq('id', srcAsg.id);
+      if (delErr) { setReassignError('スワップに失敗しました: ' + delErr.message); return; }
 
-      await supabase.from('table_assignments').update({
+      const { error: moveBErr } = await supabase.from('table_assignments').update({
         table_name: sourceTableName,
         physical_table_name: physicalTables(sourceTableName)[0],
         assignment_mode: modeB,
         requires_staff_review: modeB === 'improvised',
         was_reassigned: true,
       }).eq('id', occupyingAsg.id);
+      if (moveBErr) {
+        // Restore A to its original table.
+        await supabase.from('table_assignments').insert({
+          reservation_id: resId,
+          date: res.date,
+          cycle: res.cycle,
+          table_name: srcAsg.table_name,
+          physical_table_name: srcAsg.physical_table_name,
+          assignment_mode: srcAsg.assignment_mode,
+          requires_staff_review: srcAsg.requires_staff_review,
+          was_reassigned: srcAsg.was_reassigned,
+        });
+        setReassignError('スワップに失敗しました: ' + moveBErr.message);
+        await refreshReservations();
+        return;
+      }
+
+      const { error: insertAErr } = await supabase.from('table_assignments').insert({
+        reservation_id: resId,
+        date: res.date,
+        cycle: res.cycle,
+        table_name: targetTableName,
+        physical_table_name: physicalTables(targetTableName)[0],
+        assignment_mode: modeA,
+        requires_staff_review: modeA === 'improvised',
+        was_reassigned: true,
+      });
+      if (insertAErr) {
+        // A is now unassigned and unlocked — Phase 2 in refreshReservations re-seats it.
+        setReassignError('スワップに失敗しました: ' + insertAErr.message);
+        await refreshReservations();
+        return;
+      }
 
       await supabase.from('reservations').update({ locked: true }).in('id', [resId, otherRes.id]);
     } else {
       const mode = getMode(targetTableName, res.party_size);
-      if (existingAsg) {
-        await supabase.from('table_assignments').update({
+      const { error: moveErr } = existingAsg
+        ? await supabase.from('table_assignments').update({
           table_name: targetTableName,
           physical_table_name: physicalTables(targetTableName)[0],
           assignment_mode: mode,
           requires_staff_review: mode === 'improvised',
-        }).eq('id', existingAsg.id);
-      } else {
-        await supabase.from('table_assignments').insert({
+        }).eq('id', existingAsg.id)
+        : await supabase.from('table_assignments').insert({
           reservation_id: resId,
           table_name: targetTableName,
           physical_table_name: physicalTables(targetTableName)[0],
@@ -403,10 +436,14 @@ export default function StaffDashboard() {
           requires_staff_review: mode === 'improvised',
           was_reassigned: true,
         });
+      if (moveErr) {
+        setReassignError('テーブル変更に失敗しました: ' + moveErr.message);
+        return;
       }
       await supabase.from('reservations').update({ locked: true }).eq('id', resId);
     }
 
+    setReassignError(null);
     setReassignMode(false);
     setSelectedRes(null);
     await refreshReservations();
@@ -1111,7 +1148,7 @@ export default function StaffDashboard() {
                   {/* Table reassignment */}
                   {!reassignMode ? (
                     <button
-                      onClick={() => { setReassignMode(true); setTimeChangeMode(false); }}
+                      onClick={() => { setReassignMode(true); setReassignError(null); setTimeChangeMode(false); }}
                       className="w-full flex items-center gap-2 py-2.5 px-3 rounded-xl border border-brown/20 hover:border-brown/40 text-brown/60 hover:text-brown text-xs font-bold transition-all"
                     >
                       <ArrowRight className="w-3.5 h-3.5 rotate-90" />
@@ -1157,6 +1194,9 @@ export default function StaffDashboard() {
                           });
                         })()}
                       </div>
+                      {reassignError && (
+                        <p className="text-xs font-bold text-red-600">{reassignError}</p>
+                      )}
                       <button
                         onClick={() => setReassignMode(false)}
                         className="text-[10px] opacity-40 hover:opacity-70 transition-opacity text-center"
