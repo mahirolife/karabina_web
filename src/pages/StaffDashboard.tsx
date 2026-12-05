@@ -20,7 +20,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ChevronLeft, ChevronRight, BookOpen, Users, AlertCircle,
   Calendar as CalendarIcon, CalendarDays, X, Plus, Store, Lock, LockOpen,
-  Phone, Mail, GripHorizontal, Clock, UtensilsCrossed,
+  Phone, Mail, GripHorizontal, Clock, UtensilsCrossed, Pencil,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -161,6 +161,11 @@ export default function StaffDashboard() {
   const [courseEditMode, setCourseEditMode] = useState(false);
   const [courseEditValue, setCourseEditValue] = useState<'' | 'casual' | 'premium'>('');
   const [courseEditCount, setCourseEditCount] = useState<number>(0);
+  const [editField, setEditField] = useState<'party_size' | 'phone' | 'email' | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [editWarning, setEditWarning] = useState<string | null>(null);
+  const [editNeedsForce, setEditNeedsForce] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   useEffect(() => {
     if (isMobile) setViewMode('book');
@@ -174,11 +179,21 @@ export default function StaffDashboard() {
     setReassignMode(false);
     setTimeChangeMode(false);
     setCourseEditMode(false);
+    setEditField(null);
+    setEditWarning(null);
+    setEditNeedsForce(false);
     if (selectedRes) {
       setCourseEditValue(selectedRes.course_menu ?? '');
       setCourseEditCount(selectedRes.course_guest_count ?? selectedRes.party_size);
     }
   }, [selectedRes?.id]);
+
+  const getMode = (tName: string, partySize: number): 'comfort' | 'stretch' | 'improvised' => {
+    const ent = tName.includes('+')
+      ? tableGraph!.combinations.find(c => c.combination_name === tName)
+      : tableGraph!.tables.find(t => t.table_name === tName);
+    return ent ? (assignmentMode(ent, partySize) ?? 'improvised') : 'improvised';
+  };
 
   const isClosed = closedDates.includes(format(selectedDate, 'yyyy-MM-dd'));
   const selectedResAssignment = selectedRes
@@ -343,13 +358,6 @@ export default function StaffDashboard() {
       physicalTables(a.table_name).some(p => targetPhysicals.includes(p))
     );
 
-    const getMode = (tName: string, partySize: number): 'comfort' | 'stretch' | 'improvised' => {
-      const ent = tName.includes('+')
-        ? tableGraph!.combinations.find(c => c.combination_name === tName)
-        : tableGraph!.tables.find(t => t.table_name === tName);
-      return ent ? (assignmentMode(ent, partySize) ?? 'improvised') : 'improvised';
-    };
-
     if (occupyingAsg) {
       const otherRes = reservations.find(r => r.id === occupyingAsg.reservation_id);
       const sourceTableName = existingAsg?.table_name;
@@ -403,6 +411,157 @@ export default function StaffDashboard() {
     setSelectedRes(null);
     await refreshReservations();
   };
+
+  const handleFieldSave = async (force = false) => {
+    if (!selectedRes || !editField) return;
+    const res = selectedRes;
+    setEditWarning(null);
+
+    if (editField === 'phone' || editField === 'email') {
+      const value = editValue.trim();
+      if (editField === 'email' && value !== '' && !value.includes('@')) {
+        setEditWarning('メールアドレスの形式が正しくありません。');
+        return;
+      }
+      setIsSavingEdit(true);
+      try {
+        const { error } = await supabase.from('reservations').update({ [editField]: value }).eq('id', res.id);
+        if (error) { setEditWarning('保存に失敗しました: ' + error.message); return; }
+        setSelectedRes({ ...res, [editField]: value });
+        setEditField(null);
+        await refreshReservations();
+      } finally {
+        setIsSavingEdit(false);
+      }
+      return;
+    }
+
+    // party_size
+    const newSize = parseInt(editValue);
+    if (!Number.isInteger(newSize) || newSize < 1 || newSize > 30) {
+      setEditWarning('人数は1〜30で入力してください。');
+      return;
+    }
+    if (newSize === res.party_size) { setEditField(null); return; }
+
+    // Capacity check (same before/after comparison as handleAddReservation). Staff may override.
+    if (!force && tableGraph) {
+      const cycleRsvs = reservations.filter(r => r.cycle === res.cycle);
+      const lockedIds = new Set(cycleRsvs.filter(r => r.status === 'seated' || r.locked === true).map(r => r.id));
+      const isLockedSelf = lockedIds.has(res.id);
+      const preOccupied = new Set<string>(
+        tableAssignments
+          .filter(a => a.cycle === res.cycle && a.reservation_id !== null && lockedIds.has(a.reservation_id))
+          .flatMap(a => physicalTables(a.table_name))
+      );
+      const unlocked = cycleRsvs.filter(r => !lockedIds.has(r.id));
+      const baseline = assignCycle(unlocked, tableGraph, preOccupied);
+      const baselineIds = new Set(baseline.unassigned.map(r => r.id));
+      let doesNotFit: boolean;
+      if (isLockedSelf) {
+        // Seated/locked parties keep their table; only flag if it becomes improvised.
+        const asg = tableAssignments.find(a => a.reservation_id === res.id);
+        doesNotFit = asg ? getMode(asg.table_name, newSize) === 'improvised' : false;
+      } else {
+        const updated = unlocked.map(r => r.id === res.id ? { ...r, party_size: newSize } : r);
+        const check = assignCycle(updated, tableGraph, preOccupied);
+        doesNotFit = check.unassigned.some(r => !baselineIds.has(r.id));
+      }
+      if (doesNotFit) {
+        setEditWarning(isLockedSelf
+          ? '現在のテーブルでは席が足りません。それでも保存しますか？'
+          : 'テーブルが足りなくなります。それでも保存しますか？');
+        setEditNeedsForce(true);
+        return;
+      }
+    }
+
+    setIsSavingEdit(true);
+    try {
+      const newCourseCount = res.course_menu && res.course_guest_count != null && res.course_guest_count > newSize
+        ? newSize
+        : res.course_guest_count;
+      const { error } = await supabase.from('reservations').update({
+        party_size: newSize,
+        course_guest_count: newCourseCount,
+      }).eq('id', res.id);
+      if (error) { setEditWarning('保存に失敗しました: ' + error.message); return; }
+
+      // Seated/locked parties aren't re-optimised by Phase 2 — update their table's mode directly.
+      if ((res.status === 'seated' || res.locked) && tableGraph) {
+        const asg = tableAssignments.find(a => a.reservation_id === res.id);
+        if (asg) {
+          const mode = getMode(asg.table_name, newSize);
+          await supabase.from('table_assignments').update({
+            assignment_mode: mode,
+            requires_staff_review: mode === 'improvised',
+          }).eq('id', asg.id);
+        }
+      }
+
+      setSelectedRes({ ...res, party_size: newSize, course_guest_count: newCourseCount });
+      setEditField(null);
+      setEditNeedsForce(false);
+      await refreshReservations();
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const startEdit = (field: 'party_size' | 'phone' | 'email') => {
+    if (!selectedRes) return;
+    setEditField(field);
+    setEditValue(String(selectedRes[field] ?? ''));
+    setEditWarning(null);
+    setEditNeedsForce(false);
+    setReassignMode(false);
+    setTimeChangeMode(false);
+    setCourseEditMode(false);
+  };
+
+  const cancelEdit = () => {
+    setEditField(null);
+    setEditWarning(null);
+    setEditNeedsForce(false);
+  };
+
+  const renderFieldEditor = (label: string, inputType: 'number' | 'tel' | 'email') => (
+    <div className="bg-cream/30 p-4 rounded-2xl border border-brown/20 space-y-2">
+      <p className="text-[10px] uppercase font-bold opacity-40">{label}</p>
+      <input
+        type={inputType}
+        autoFocus
+        min={inputType === 'number' ? 1 : undefined}
+        max={inputType === 'number' ? 30 : undefined}
+        inputMode={inputType === 'number' ? 'numeric' : undefined}
+        value={editValue}
+        onChange={e => { setEditValue(e.target.value); setEditWarning(null); setEditNeedsForce(false); }}
+        onKeyDown={e => { if (e.key === 'Enter') handleFieldSave(editNeedsForce); if (e.key === 'Escape') cancelEdit(); }}
+        className="w-full text-base font-bold border border-brown/20 rounded-lg px-3 py-2 bg-white"
+      />
+      {editWarning && <p className="text-xs font-bold text-red-600">{editWarning}</p>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={isSavingEdit}
+          onClick={() => handleFieldSave(editNeedsForce)}
+          className={cn(
+            "flex-1 py-2 rounded-lg text-xs font-bold transition-colors disabled:opacity-50",
+            editNeedsForce ? "bg-red-600 text-white hover:bg-red-700" : "bg-brown text-cream hover:bg-brown/80"
+          )}
+        >
+          {isSavingEdit ? '保存中…' : editNeedsForce ? 'それでも保存' : '保存'}
+        </button>
+        <button
+          type="button"
+          onClick={cancelEdit}
+          className="flex-1 py-2 rounded-lg text-xs font-bold border border-brown/20 opacity-60 hover:opacity-100"
+        >
+          キャンセル
+        </button>
+      </div>
+    </div>
+  );
 
   const handleTimeChange = async (resId: string, newTime: string, newCycle: 1 | 2) => {
     const res = reservations.find(r => r.id === resId);
@@ -814,13 +973,20 @@ export default function StaffDashboard() {
               </div>
 
               <div className="space-y-4 mb-10">
+                {editField === 'party_size' && renderFieldEditor('人数', 'number')}
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-cream/30 p-4 rounded-2xl">
-                    <p className="text-[10px] uppercase font-bold opacity-40 mb-1">人数</p>
-                    <p className="text-xl font-bold flex items-center gap-2">
-                      <Users className="w-5 h-5" /> {selectedRes.party_size}名
-                    </p>
-                  </div>
+                  {editField !== 'party_size' && (
+                    <button
+                      type="button"
+                      onClick={() => startEdit('party_size')}
+                      className="bg-cream/30 p-4 rounded-2xl text-left hover:bg-cream/50 transition-colors"
+                    >
+                      <p className="text-[10px] uppercase font-bold opacity-40 mb-1 flex items-center gap-1">人数 <Pencil className="w-2.5 h-2.5" /></p>
+                      <p className="text-xl font-bold flex items-center gap-2">
+                        <Users className="w-5 h-5" /> {selectedRes.party_size}名
+                      </p>
+                    </button>
+                  )}
                   <div className="bg-cream/30 p-4 rounded-2xl">
                     <p className="text-[10px] uppercase font-bold opacity-40 mb-1">ステータス</p>
                     <p className={cn(
@@ -842,19 +1008,31 @@ export default function StaffDashboard() {
                   </p>
                 </div>
 
-                <div className="bg-cream/30 p-4 rounded-2xl">
-                  <p className="text-[10px] uppercase font-bold opacity-40 mb-1">電話番号</p>
-                  <p className="text-sm font-bold flex items-center gap-2">
-                    <Phone className="w-4 h-4 opacity-50" /> {selectedRes.phone}
-                  </p>
-                </div>
+                {editField === 'phone' ? renderFieldEditor('電話番号', 'tel') : (
+                  <button
+                    type="button"
+                    onClick={() => startEdit('phone')}
+                    className="w-full bg-cream/30 p-4 rounded-2xl text-left hover:bg-cream/50 transition-colors"
+                  >
+                    <p className="text-[10px] uppercase font-bold opacity-40 mb-1 flex items-center gap-1">電話番号 <Pencil className="w-2.5 h-2.5" /></p>
+                    <p className="text-sm font-bold flex items-center gap-2">
+                      <Phone className="w-4 h-4 opacity-50" /> {selectedRes.phone || <span className="opacity-30 font-normal">未入力</span>}
+                    </p>
+                  </button>
+                )}
 
-                <div className="bg-cream/30 p-4 rounded-2xl">
-                  <p className="text-[10px] uppercase font-bold opacity-40 mb-1">メールアドレス</p>
-                  <p className="text-sm font-bold flex items-center gap-2 break-all">
-                    <Mail className="w-4 h-4 opacity-50 shrink-0" /> {selectedRes.email}
-                  </p>
-                </div>
+                {editField === 'email' ? renderFieldEditor('メールアドレス', 'email') : (
+                  <button
+                    type="button"
+                    onClick={() => startEdit('email')}
+                    className="w-full bg-cream/30 p-4 rounded-2xl text-left hover:bg-cream/50 transition-colors"
+                  >
+                    <p className="text-[10px] uppercase font-bold opacity-40 mb-1 flex items-center gap-1">メールアドレス <Pencil className="w-2.5 h-2.5" /></p>
+                    <p className="text-sm font-bold flex items-center gap-2 break-all">
+                      <Mail className="w-4 h-4 opacity-50 shrink-0" /> {selectedRes.email || <span className="opacity-30 font-normal">未入力</span>}
+                    </p>
+                  </button>
+                )}
 
                 {selectedRes.notes && (
                   <div className="bg-red-50 p-4 rounded-2xl border border-red-100 italic text-sm text-red-900">
