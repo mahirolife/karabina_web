@@ -12,12 +12,15 @@ export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   try {
-    const { square_customer_id, square_card_id, party_size } = req.body;
-    if (!square_customer_id || !square_card_id || !party_size) {
-      return res.status(400).json({ error: 'square_customer_id, square_card_id, and party_size are required' });
+    const { square_customer_id, square_card_id, amount_yen } = req.body;
+    if (!square_customer_id || !square_card_id || !amount_yen) {
+      return res.status(400).json({ error: 'square_customer_id, square_card_id, and amount_yen are required' });
     }
 
-    const amountYen = party_size * 3000;
+    const amountYen = Number(amount_yen);
+    if (!Number.isInteger(amountYen) || amountYen <= 0) {
+      return res.status(400).json({ error: 'amount_yen must be a positive whole number' });
+    }
     const locationId = process.env.VITE_SQUARE_LOCATION_ID;
     if (!locationId) throw new Error('VITE_SQUARE_LOCATION_ID is not set');
 
