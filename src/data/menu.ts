@@ -37,7 +37,7 @@ export const MENU_DATA: MenuCategory[] = [
       { name: { en: "King Crab Leg", jp: "焼きタラバ" }, desc: { en: "Succulent grilled King Crab leg.", jp: "豪快に焼き上げたタラバガニ。" }, price: "7800" },
       { name: { en: "Fresh/Grilled Oyster", jp: "生/焼 牡蠣" }, desc: { en: "Pure Hokkaido flavor.", jp: "北海道産の牡蠣を生または焼きで。" }, price: "850" },
       { name: { en: "Hokke", jp: "ホッケ" }, desc: { en: "Fatty and flavorful Atka mackerel.", jp: "脂ののった北海道名物。" }, price: "2200" },
-      { name: { en: "Dried Squid", jp: "イカ一夜干し" }, desc: { en: "Overnight-dried squid grilled to perfection.", jp: "旨味が濃縮された香ばしい焼き物。" }, price: "1400" },
+      { name: { en: "Dried Squid", jp: "イカ一夜干し" }, desc: { en: "Overnight-dried squid grilled to perfection.", jp: "旨味が濃縮された香ばしい焼き物。" }, price: "1500" },
     ]
   },
   {
@@ -48,7 +48,7 @@ export const MENU_DATA: MenuCategory[] = [
       { name: { en: "Potato Mochi", jp: "いももち" }, desc: { en: "A beloved Hokkaido classic.", jp: "道産じゃがいもで作る名物。" }, price: "800" },
       { name: { en: "Zangi", jp: "ザンギ" }, desc: { en: "Hokkaido-style fried chicken.", jp: "道民に愛される濃厚味の唐揚げ。" }, price: "1000" },
       { name: { en: "Lily Bulb in Foil", jp: "ゆり根ホイル焼き" }, desc: { en: "Slightly sweet roasted lily bulb.", jp: "ホクホク甘いゆり根を香りよく。" }, price: "750" },
-      { name: { en: "Smoked Mackerel", jp: "サバの燻製" }, desc: { en: "House-smoked with deep aroma.", jp: "香り高く仕上げた自家製スモーク。" }, price: "950" },
+      { name: { en: "Smoked Mackerel", jp: "サバの燻製" }, desc: { en: "House-smoked with deep aroma.", jp: "香り高く仕上げた自家製スモーク。" }, price: "1200" },
       { name: { en: "Garlic Toast", jp: "ガーリックトースト" }, desc: { en: "Crispy and aromatic.", jp: "香ばしいガーリックトースト。" }, price: "600" },
       { name: { en: "Baguette", jp: "バゲット" }, desc: { en: "Freshly sliced baguette.", jp: "お料理に合わせたバゲット。" }, price: "450" },
       { name: { en: "Horseradish Bowl", jp: "山わさびご飯" }, desc: { en: "A sharp and spicy Hokkaido delicacy.", jp: "ツンとくる辛さがクセになる味わい。" }, price: "850" },
@@ -71,7 +71,6 @@ export const MENU_DATA: MenuCategory[] = [
     items: [
       { name: { en: "Warm Baked Cheesecake", jp: "ベイクドチーズケーキ" }, desc: { en: "Served warm and creamy.", jp: "あたたかいベイクドチーズケーキ。" }, price: "850" },
       { name: { en: "Raspberry Sorbet", jp: "ラズベリーのシャーベット" }, desc: { en: "Refreshing fruit sorbet.", jp: "爽やかな酸味のシャーベット。" }, price: "600" },
-      { name: { en: "Yuzu Sorbet", jp: "柚子シャーベット" }, desc: { en: "Citrus fresh sorbet.", jp: "香り高い柚子のシャーベット。" }, price: "600" },
       { name: { en: "Brown Sugar Ice Cream", jp: "黒糖アイス" }, desc: { en: "Sweet and earthy.", jp: "やわらかな甘みの黒糖アイス。" }, price: "600" },
       { name: { en: "Black Sesame Ice Cream", jp: "黒ゴマアイス" }, desc: { en: "Rich and nutty.", jp: "濃厚な香りの黒ゴマアイス。" }, price: "600" },
     ]
@@ -91,7 +90,7 @@ export const SIGNATURE_ITEMS: MenuItem[] = [
   },
   { 
     name: { en: "Smoked Mackerel", jp: "サバの燻製" }, 
-    price: "950", 
+    price: "1200", 
     desc: { en: "House-smoked with deep aroma.", jp: "香り高く仕上げた自家製スモーク。" } 
   },
   { 
