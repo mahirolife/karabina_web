@@ -31,9 +31,32 @@ Hosted on **Vercel** at `https://www.karabina-niseko.com`. Vercel auto-deploys f
 **Environment variables required:**
 - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 - `VITE_SQUARE_APPLICATION_ID`, `VITE_SQUARE_LOCATION_ID`
+- `SQUARE_ACCESS_TOKEN`, `SQUARE_ENVIRONMENT` (server-side only, used by `api/square/*`)
 - `OPENWEATHER_API_KEY` (used by `/api/weather` proxy in `server.ts`)
 
-In dev, `DEV_MODE` (`import.meta.env.DEV`) skips Square payment tokenization.
+On Vercel the Square variables are set for **Production only**, so card flows don't work on preview deployments. The Supabase variables are set for Production and Preview.
+
+`DEV_MODE` is a hard-coded constant at the top of `src/pages/BookingPage.tsx` (normally `false`). Setting it to `true` locally skips Square card tokenization for test bookings. **Never commit it as `true`.** Local dev talks to the **production** Supabase database, so test bookings are real rows.
+
+---
+
+## Security Model (read before touching data access)
+
+**Public pages (anon key) cannot read `reservations` or `table_assignments`.** A direct `supabase.from('reservations').select(...)` on a public page silently returns `[]`. Public pages use these `SECURITY DEFINER` RPCs instead (see `supabase/migrations/20261218111120_public_booking_rpcs.sql`):
+
+| RPC | Used by | Returns |
+|---|---|---|
+| `get_booking_snapshot(p_date)` | BookingPage via `src/lib/bookingSnapshot.ts` | Non-cancelled reservations (id, created_at, party_size, cycle, status, locked, course fields only) + tables held by seated/locked parties |
+| `get_reservation_by_token(p_token)` | CancelPage | The single booking matching the cancel token |
+| `cancel_reservation_by_token(p_token)` | CancelPage | Cancels that booking and deletes its `table_assignments` |
+
+- **Anon insert** into `reservations` is allowed only for `status='pending'`, `locked=false`, and null `cancelled_at`/`charged_at`/`charge_amount_yen`/`staff_notes`. BookingPage generates the row `id` client-side (`crypto.randomUUID()`) because it can't read the row back after inserting.
+- **Staff** (any Supabase Auth user) have full access via the `staff_all_*` policies. Public sign-up is disabled in Supabase Auth; keep it that way, or anyone could get staff access.
+- **`/api/square/charge`** requires `Authorization: Bearer <staff session access_token>`, checked by `api/_staffAuth.ts` (fails closed, ¥100,000 cap). `/api/square/save-card` is public because booking needs it.
+- The `send-booking-confirmation` Edge Function uses the service-role key, so RLS doesn't affect it.
+- Never expose names, contact details, notes, card IDs or cancel tokens through a new anon-accessible path.
+
+**Database changes:** the migration history lives in Supabase (`list_migrations`). Migrations from 2026-12-18 onwards are also kept in `supabase/migrations/`. Older ones were applied directly and only exist in Supabase. Emergency undo SQL lives in `supabase/rollback/`, which is never applied automatically.
 
 ---
 
@@ -44,6 +67,7 @@ This is the core domain logic. Understanding both phases is essential before tou
 ### Phase 1 — Booking (BookingPage.tsx)
 Pure in-memory capacity check. No `table_assignments` row is ever written at booking time.
 
+0. Fetch the day's data with `fetchBookingSnapshot(date)` (`src/lib/bookingSnapshot.ts` → `get_booking_snapshot` RPC). It pads rows into `Reservation`/`TableAssignment` shapes; seated/locked parties' tables become `preOccupied`.
 1. Call `assignCycle([...existingCycleReservations, newReservation], graph)` (in-memory, ~1ms).
 2. If `newReservation.id` appears in `result.unassigned` → reject with a reason string.
 3. If accepted → insert one `reservations` row only.
@@ -104,7 +128,7 @@ Runs automatically every time the `/staff` page loads or refreshes.
 
 | Table | Purpose |
 |---|---|
-| `reservations` | One row per booking; `status` ∈ `pending/confirmed/seated/cancelled`; `locked boolean` pins a reservation so Phase 2 never moves it |
+| `reservations` | One row per booking; `status` ∈ `pending/confirmed/seated/cancelled`; `locked boolean` pins a reservation so Phase 2 never moves it; `notes` = guest's own 特記事項 (from the booking form); `staff_notes` = スタッフノート, edited only by staff in the reservation details modal |
 | `table_assignments` | Written by Phase 2 only; `assignment_mode` ∈ `comfort/stretch/improvised` |
 | `tables` | Physical + logical table config; `comfort_max` and `absolute_max` drive algorithm |
 | `table_combinations` | Multi-table combos (6+7, 3+4, 1+2, 1+2+3…) |
