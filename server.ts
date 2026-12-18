@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { SquareClient, SquareEnvironment } from "square";
 import { randomUUID } from "crypto";
+import { verifyStaff, MAX_CHARGE_YEN } from "./api/_staffAuth.js";
 
 dotenv.config();
 
@@ -58,6 +59,8 @@ async function startServer() {
 
   // Charge a stored card — called from the Staff Dashboard for late cancellation fees
   app.post("/api/square/charge", async (req, res) => {
+    const authFailure = await verifyStaff(req.headers.authorization);
+    if (authFailure) return res.status(authFailure.status).json({ error: authFailure.error });
     try {
       const { square_customer_id, square_card_id, amount_yen } = req.body as {
         square_customer_id: string;
@@ -68,7 +71,10 @@ async function startServer() {
         return res.status(400).json({ error: "square_customer_id, square_card_id, and amount_yen are required" });
       }
 
-      const amountYen = amount_yen;
+      const amountYen = Number(amount_yen);
+      if (!Number.isInteger(amountYen) || amountYen <= 0 || amountYen > MAX_CHARGE_YEN) {
+        return res.status(400).json({ error: `amount_yen must be a whole number between 1 and ${MAX_CHARGE_YEN}` });
+      }
       const locationId = process.env.VITE_SQUARE_LOCATION_ID;
       if (!locationId) throw new Error("VITE_SQUARE_LOCATION_ID is not set");
 

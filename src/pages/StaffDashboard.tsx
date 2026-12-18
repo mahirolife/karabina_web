@@ -667,9 +667,14 @@ export default function StaffDashboard() {
     setIsCharging(true);
     setChargeError(null);
     try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('セッションが切れました。再ログインしてください。');
       const res = await fetch('/api/square/charge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           square_customer_id: chargeRes.square_customer_id,
           square_card_id: chargeRes.square_card_id,
@@ -677,6 +682,7 @@ export default function StaffDashboard() {
         }),
       });
       const json = await res.json();
+      if (res.status === 401) throw new Error('認証に失敗しました。ページを再読み込みするか、再ログインしてください。');
       if (!res.ok) throw new Error(json.error);
       const chargedAt = new Date().toISOString();
       const { error: updateError } = await supabase.from('reservations').update({
