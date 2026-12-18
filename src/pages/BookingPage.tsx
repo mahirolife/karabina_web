@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { buildTableGraph, physicalTables } from '../lib/tableGraph';
 import { assignCycle } from '../lib/assignTables';
+import { fetchBookingSnapshot } from '../lib/bookingSnapshot';
 import type { Reservation, TableGraph, TableAssignment } from '../lib/types';
 
 const SQUARE_APP_ID = (import.meta as any).env.VITE_SQUARE_APPLICATION_ID ?? '';
@@ -139,13 +140,12 @@ export default function BookingPage() {
     const checkAvailability = async () => {
       setIsCheckingAvailability(true);
       try {
-        const [reservationsRes, tablesRes, combinationsRes, settingsRes, closedDateRes, assignmentsRes] = await Promise.all([
-          supabase.from('reservations').select('*').eq('date', formData.date).neq('status', 'cancelled'),
+        const [snapshot, tablesRes, combinationsRes, settingsRes, closedDateRes] = await Promise.all([
+          fetchBookingSnapshot(formData.date),
           supabase.from('tables').select('*'),
           supabase.from('table_combinations').select('*'),
           supabase.from('restaurant_settings').select('party_of_one_enabled').single(),
           supabase.from('closed_dates').select('date').eq('date', formData.date).maybeSingle(),
-          supabase.from('table_assignments').select('*').eq('date', formData.date),
         ]);
 
         if (cancelled) return;
@@ -162,8 +162,8 @@ export default function BookingPage() {
           return;
         }
 
-        const existingReservations: Reservation[] = reservationsRes.data ?? [];
-        const allAssignments: TableAssignment[] = assignmentsRes.data ?? [];
+        const existingReservations: Reservation[] = snapshot.reservations;
+        const allAssignments: TableAssignment[] = snapshot.assignments;
         const builtGraph = buildTableGraph(tablesRes.data ?? [], combinationsRes.data ?? []);
         setGraph(builtGraph);
         const partyOfOneEnabled = settingsRes.data?.party_of_one_enabled ?? false;
@@ -307,13 +307,14 @@ export default function BookingPage() {
       throw new Error(CARD_INVALID);
     }
 
-    const rowToInsert = cardOnFile ? { ...cleanedRow, ...cardOnFile } : cleanedRow;
+    // The id is generated here so we don't need to read the row back after inserting
+    // (the public can't read reservations once the open read policy is removed).
+    const reservationId = crypto.randomUUID();
+    const rowToInsert = { id: reservationId, ...(cardOnFile ? { ...cleanedRow, ...cardOnFile } : cleanedRow) };
 
-    const { data: resData, error: resError } = await supabase
+    const { error: resError } = await supabase
       .from('reservations')
-      .insert([rowToInsert])
-      .select('id')
-      .single();
+      .insert([rowToInsert]);
 
     if (resError) throw resError;
 
@@ -322,7 +323,7 @@ export default function BookingPage() {
     fetch(`${supabaseUrl}/functions/v1/send-booking-confirmation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reservation_id: resData.id, site_url: window.location.origin }),
+      body: JSON.stringify({ reservation_id: reservationId, site_url: window.location.origin }),
     }).catch(err => console.error('Confirmation email failed:', err));
 
     setStep('success');
@@ -345,13 +346,11 @@ export default function BookingPage() {
 
       // Always re-fetch reservations and settings (need fresh data at confirm time).
       // Reuse graph from the availability check — tables/combos never change per session.
-      const [reservationsRes, settingsRes, assignmentsRes] = await Promise.all([
-        supabase.from('reservations').select('*').eq('date', formData.date).neq('status', 'cancelled'),
+      // fetchBookingSnapshot throws on error, so the booking never proceeds on missing data.
+      const [snapshot, settingsRes] = await Promise.all([
+        fetchBookingSnapshot(formData.date),
         supabase.from('restaurant_settings').select('party_of_one_enabled').single(),
-        supabase.from('table_assignments').select('*').eq('date', formData.date),
       ]);
-
-      if (reservationsRes.error) throw reservationsRes.error;
 
       let resolvedGraph = graph;
       if (!resolvedGraph) {
@@ -364,8 +363,8 @@ export default function BookingPage() {
         resolvedGraph = buildTableGraph(tablesRes.data ?? [], combinationsRes.data ?? []);
       }
 
-      const existingReservations: Reservation[] = reservationsRes.data ?? [];
-      const allAssignments: TableAssignment[] = assignmentsRes.data ?? [];
+      const existingReservations: Reservation[] = snapshot.reservations;
+      const allAssignments: TableAssignment[] = snapshot.assignments;
       const partyOfOneEnabled = settingsRes.data?.party_of_one_enabled ?? false;
 
       const newReservation: Reservation = {

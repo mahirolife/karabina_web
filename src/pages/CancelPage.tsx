@@ -29,14 +29,12 @@ export default function CancelPage() {
     if (!token) { setPageState('not-found'); return; }
 
     supabase
-      .from('reservations')
-      .select('id, name, email, date, arrival_time, party_size, status')
-      .eq('cancellation_token', token)
-      .single()
+      .rpc('get_reservation_by_token', { p_token: token })
       .then(({ data, error }) => {
-        if (error || !data) { setPageState('not-found'); return; }
-        setReservation(data as ReservationInfo);
-        setPageState(data.status === 'cancelled' ? 'already-cancelled' : 'found');
+        const row = (data as ReservationInfo[] | null)?.[0];
+        if (error || !row) { setPageState('not-found'); return; }
+        setReservation(row);
+        setPageState(row.status === 'cancelled' ? 'already-cancelled' : 'found');
       });
   }, [token]);
 
@@ -44,18 +42,10 @@ export default function CancelPage() {
     if (!reservation) return;
     setIsCancelling(true);
     try {
-      const { error: resError } = await supabase
-        .from('reservations')
-        .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
-        .eq('cancellation_token', token);
-      if (resError) throw resError;
-
-      // Delete the assignment so the table slot re-opens
-      const { error: asgError } = await supabase
-        .from('table_assignments')
-        .delete()
-        .eq('reservation_id', reservation.id);
-      if (asgError) throw asgError;
+      // Cancels only the booking matching this token and frees its table assignment.
+      const { error: cancelError } = await supabase
+        .rpc('cancel_reservation_by_token', { p_token: token });
+      if (cancelError) throw cancelError;
 
       setPageState('cancelled');
     } catch {
