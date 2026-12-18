@@ -30,6 +30,7 @@ export interface Reservation {
   arrival_time: string;   // "HH:MM"
   status: 'pending' | 'confirmed' | 'seated' | 'cancelled';
   notes: string | null;
+  staff_notes?: string | null;
   shared_table: boolean;
   shared_table_consent: boolean;
   square_card_token: string | null;

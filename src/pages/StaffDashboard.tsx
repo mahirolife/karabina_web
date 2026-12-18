@@ -20,7 +20,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ChevronLeft, ChevronRight, BookOpen, Users, AlertCircle,
   Calendar as CalendarIcon, CalendarDays, X, Plus, Store, Lock, LockOpen,
-  Phone, Mail, GripHorizontal, Clock, UtensilsCrossed, Pencil,
+  Phone, Mail, GripHorizontal, Clock, UtensilsCrossed, Pencil, StickyNote,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -162,7 +162,7 @@ export default function StaffDashboard() {
   const [courseEditMode, setCourseEditMode] = useState(false);
   const [courseEditValue, setCourseEditValue] = useState<'' | 'casual' | 'premium'>('');
   const [courseEditCount, setCourseEditCount] = useState<number>(0);
-  const [editField, setEditField] = useState<'party_size' | 'phone' | 'email' | null>(null);
+  const [editField, setEditField] = useState<'party_size' | 'phone' | 'email' | 'staff_notes' | null>(null);
   const [editValue, setEditValue] = useState('');
   const [editWarning, setEditWarning] = useState<string | null>(null);
   const [editNeedsForce, setEditNeedsForce] = useState(false);
@@ -454,9 +454,10 @@ export default function StaffDashboard() {
     const res = selectedRes;
     setEditWarning(null);
 
-    if (editField === 'phone' || editField === 'email') {
-      const value = editValue.trim();
-      if (editField === 'email' && value !== '' && !value.includes('@')) {
+    if (editField === 'phone' || editField === 'email' || editField === 'staff_notes') {
+      const trimmed = editValue.trim();
+      const value = editField === 'staff_notes' ? (trimmed || null) : trimmed;
+      if (editField === 'email' && trimmed !== '' && !trimmed.includes('@')) {
         setEditWarning('メールアドレスの形式が正しくありません。');
         return;
       }
@@ -545,7 +546,7 @@ export default function StaffDashboard() {
     }
   };
 
-  const startEdit = (field: 'party_size' | 'phone' | 'email') => {
+  const startEdit = (field: 'party_size' | 'phone' | 'email' | 'staff_notes') => {
     if (!selectedRes) return;
     setEditField(field);
     setEditValue(String(selectedRes[field] ?? ''));
@@ -593,6 +594,38 @@ export default function StaffDashboard() {
           type="button"
           onClick={cancelEdit}
           className="flex-1 py-2 rounded-lg text-xs font-bold border border-brown/20 opacity-60 hover:opacity-100"
+        >
+          キャンセル
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderNoteEditor = () => (
+    <div className="bg-amber-50 p-4 rounded-2xl border border-amber-200 space-y-2">
+      <p className="text-[10px] uppercase font-bold opacity-40">スタッフノート</p>
+      <textarea
+        autoFocus
+        value={editValue}
+        onChange={e => { setEditValue(e.target.value); setEditWarning(null); }}
+        onKeyDown={e => { if (e.key === 'Escape') cancelEdit(); }}
+        placeholder="お客様についての追加情報（誕生日、遅れて到着、好みなど）"
+        className="w-full min-h-[112px] text-base border border-brown/20 rounded-lg px-3 py-2 bg-white resize-y focus:outline-none focus:ring-2 focus:ring-brown/20"
+      />
+      {editWarning && <p className="text-xs font-bold text-red-600">{editWarning}</p>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={isSavingEdit}
+          onClick={() => handleFieldSave()}
+          className="flex-1 py-2.5 rounded-lg text-xs font-bold bg-brown text-cream hover:bg-brown/80 transition-colors disabled:opacity-50"
+        >
+          {isSavingEdit ? '保存中…' : '保存'}
+        </button>
+        <button
+          type="button"
+          onClick={cancelEdit}
+          className="flex-1 py-2.5 rounded-lg text-xs font-bold border border-brown/20 opacity-60 hover:opacity-100"
         >
           キャンセル
         </button>
@@ -1076,6 +1109,25 @@ export default function StaffDashboard() {
                     <p className="not-italic text-[10px] font-bold uppercase opacity-40 mb-1">特記事項</p>
                     {selectedRes.notes}
                   </div>
+                )}
+
+                {editField === 'staff_notes' ? renderNoteEditor() : selectedRes.staff_notes ? (
+                  <button
+                    type="button"
+                    onClick={() => startEdit('staff_notes')}
+                    className="w-full bg-amber-50 p-4 rounded-2xl border border-amber-200 text-left text-sm text-amber-950 hover:bg-amber-100 transition-colors"
+                  >
+                    <p className="text-[10px] font-bold uppercase opacity-40 mb-1 flex items-center gap-1">スタッフノート <Pencil className="w-2.5 h-2.5" /></p>
+                    <p className="whitespace-pre-wrap break-words">{selectedRes.staff_notes}</p>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startEdit('staff_notes')}
+                    className="w-full flex items-center justify-center gap-2 p-3 min-h-[44px] rounded-2xl border border-dashed border-brown/25 text-brown/50 hover:text-brown hover:border-brown/50 text-xs font-bold transition-colors"
+                  >
+                    <StickyNote className="w-3.5 h-3.5" /> スタッフノートを追加
+                  </button>
                 )}
 
                 <div className="bg-cream/30 p-4 rounded-2xl">
@@ -1821,6 +1873,12 @@ export default function StaffDashboard() {
                                     {res.notes && (
                                       <div className="px-2 py-0.5 bg-red-50 text-red-700 text-[10px] font-bold rounded-full border border-red-100 max-w-[110px] truncate md:text-[9px] md:max-w-[80px]">
                                         {res.notes}
+                                      </div>
+                                    )}
+                                    {res.staff_notes && (
+                                      <div className="flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 text-[10px] font-bold rounded-full border border-amber-200 max-w-[110px] md:text-[9px] md:max-w-[80px]">
+                                        <StickyNote className="w-2.5 h-2.5 shrink-0" />
+                                        <span className="truncate">{res.staff_notes}</span>
                                       </div>
                                     )}
                                     {res.course_menu && (
