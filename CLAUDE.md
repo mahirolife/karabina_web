@@ -53,10 +53,26 @@ On Vercel the Square variables are set for **Production only**, so card flows do
 - **Anon insert** into `reservations` is allowed only for `status='pending'`, `locked=false`, and null `cancelled_at`/`charged_at`/`charge_amount_yen`/`staff_notes`. BookingPage generates the row `id` client-side (`crypto.randomUUID()`) because it can't read the row back after inserting.
 - **Staff** (any Supabase Auth user) have full access via the `staff_all_*` policies. Public sign-up is disabled in Supabase Auth; keep it that way, or anyone could get staff access.
 - **`/api/square/charge`** requires `Authorization: Bearer <staff session access_token>`, checked by `api/_staffAuth.ts` (fails closed, ¥100,000 cap). `/api/square/save-card` is public because booking needs it.
-- The `send-booking-confirmation` Edge Function uses the service-role key, so RLS doesn't affect it.
+- The email Edge Functions use the service-role key, so RLS doesn't affect them (see Emails below).
 - Never expose names, contact details, notes, card IDs or cancel tokens through a new anon-accessible path.
 
 **Database changes:** the migration history lives in Supabase (`list_migrations`). Migrations from 2026-12-18 onwards are also kept in `supabase/migrations/`. Older ones were applied directly and only exist in Supabase. Emergency undo SQL lives in `supabase/rollback/`, which is never applied automatically.
+
+---
+
+## Emails & Course Cancellation Policy
+
+Edge Function sources live in `supabase/functions/` (deploy with the Supabase MCP `deploy_edge_function`, including `../_shared/reservationEmail.ts`; there is no CLI deploy setup). Both functions send via Resend (`RESEND_API_KEY`, from reservations@karabina-niseko.com).
+
+- **`_shared/reservationEmail.ts`**: one bilingual template for every email, plus `startAt()`, `courseInfo()` and `COURSE_FREE_CANCEL_HOURS`. It's pure TS, and **the frontend imports it too** (BookingPage, CancelPage), so the policy numbers live in one place. `tsconfig.json` excludes `supabase/functions` from `npm run lint`.
+- **`send-booking-confirmation`**: called by BookingPage after an online booking. Course bookings get a course box with price × guests = total and the free-cancel deadline.
+- **`send-booking-reminders`**: run **hourly by pg_cron** (job `send-booking-reminders`). It needs the `x-cron-secret` header, which must equal the Vault secret `reminder_cron_secret` (checked via the service-role-only RPC `get_reminder_cron_secret`).
+  - 48h reminder: every online booking (pending/confirmed, with an email) booked more than 48h ahead. Sent once the seating is ≤48h away (stops 3h before). Marked in `reservations.reminder_48h_sent_at`.
+  - Course early reminder: course bookings booked more than 96h ahead. Sent once the seating is ≤96h away, before the deadline. Marked in `course_deadline_reminder_sent_at`.
+  - Each row is claimed (sent_at set) before sending and released if Resend fails, so emails are never sent twice.
+  - `?dry_run=1` lists what's due. `?preview_id=<uuid>&kind=confirmation|reminder48|courseDeadline` emails one booking's own address without marking it. Call it from SQL with `net.http_post` and the secret from `vault.decrypted_secrets`.
+  - Emergency stop: `supabase/rollback/20261222123300_schedule_booking_reminders.down.sql`.
+- **Policy:** a course can be cancelled free until **72h before the seating time**. After that, or for a no-show, the charge is **100% of course price × course guests** (casual ¥8,000, premium ¥12,000). Non-course bookings pay ¥3,000/person for a no-show or a cancellation within 24h. Courses can only be booked more than 72h ahead.
 
 ---
 
