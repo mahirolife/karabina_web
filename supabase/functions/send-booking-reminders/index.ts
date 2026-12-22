@@ -136,6 +136,7 @@ Deno.serve(async (req: Request) => {
       if (!claimed || claimed.length === 0) { summary.skipped++; continue; }
 
       const result = await sendEmail(kind, r);
+      await new Promise(res => setTimeout(res, 600)); // stay under Resend's ~2 emails/second limit
       if (result.ok) {
         if (kind === "reminder48") summary.sent48++; else summary.sentCourse++;
       } else {
