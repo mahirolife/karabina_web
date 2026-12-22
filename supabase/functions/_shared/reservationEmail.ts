@@ -131,15 +131,21 @@ function detailsTable(rows: Array<[string, string]>, upper: boolean): string {
   </table>`;
 }
 
-function courseBlock(c: CourseInfo, lang: 'ja' | 'en'): string {
+function courseBlock(c: CourseInfo, lang: 'ja' | 'en', now: number): string {
+  // The 48h reminder always arrives after the 72h deadline, so the wording must not suggest it's still free.
+  const deadlinePassed = now >= c.freeCancelUntil.getTime();
   const title = lang === 'ja' ? 'ご予約のコース' : 'Your course';
   const name = lang === 'ja' ? c.nameJa : c.nameEn;
   const calc = lang === 'ja'
     ? `${yen(c.unitPrice)} × ${c.guests}名 = <strong>${yen(c.total)}</strong>`
     : `${yen(c.unitPrice)} × ${c.guests} ${c.guests === 1 ? 'guest' : 'guests'} = <strong>${yen(c.total)}</strong>`;
-  const policy = lang === 'ja'
-    ? `<strong>${fmtJa(c.freeCancelUntil)}</strong>（ご予約時間の72時間前）まで無料でキャンセルいただけます。それ以降のキャンセル、またはご来店がない場合は、コース料金の100%（${yen(c.total)}）を申し受けます。`
-    : `Free cancellation until <strong>${fmtEn(c.freeCancelUntil)}</strong> (72 hours before your reservation). Cancellations after that, or no-shows, are charged 100% of the course price (${yen(c.total)}).`;
+  const policy = deadlinePassed
+    ? (lang === 'ja'
+      ? `無料キャンセル期限（<strong>${fmtJa(c.freeCancelUntil)}</strong>）を過ぎております。キャンセル、またはご来店がない場合は、コース料金の100%（${yen(c.total)}）を申し受けます。`
+      : `The free cancellation period ended on <strong>${fmtEn(c.freeCancelUntil)}</strong>. Cancellations or no-shows are now charged 100% of the course price (${yen(c.total)}).`)
+    : (lang === 'ja'
+      ? `<strong>${fmtJa(c.freeCancelUntil)}</strong>（ご予約時間の72時間前）まで無料でキャンセルいただけます。それ以降のキャンセル、またはご来店がない場合は、コース料金の100%（${yen(c.total)}）を申し受けます。`
+      : `Free cancellation until <strong>${fmtEn(c.freeCancelUntil)}</strong> (72 hours before your reservation). Cancellations after that, or no-shows, are charged 100% of the course price (${yen(c.total)}).`);
   return `<div style="background:rgba(224,120,48,0.12);border:1px solid rgba(224,120,48,0.45);border-radius:12px;padding:20px 22px;margin:0 0 24px;">
     <p style="color:${C.orange};font-size:11px;letter-spacing:2px;text-transform:uppercase;margin:0 0 8px;">${title}</p>
     <p style="color:${C.cream};font-size:17px;margin:0 0 6px;">${name}</p>
@@ -155,7 +161,7 @@ function standardPolicy(lang: 'ja' | 'en'): string {
   return `<p style="color:${C.faint};font-size:12px;line-height:1.7;margin:0 0 28px;">${text}</p>`;
 }
 
-function languageSection(lang: 'ja' | 'en', kind: EmailKind, r: EmailReservation, c: CourseInfo | null): string {
+function languageSection(lang: 'ja' | 'en', kind: EmailKind, r: EmailReservation, c: CourseInfo | null, now: number): string {
   const isJa = lang === 'ja';
   const greet = isJa ? `${esc(r.name)} 様` : `Hi ${esc(r.name)},`;
   const intr = intro(kind, c)[lang];
@@ -168,12 +174,12 @@ function languageSection(lang: 'ja' | 'en', kind: EmailKind, r: EmailReservation
     <p style="color:${C.cream};font-size:15px;margin:0 0 10px;">${greet}</p>
     <p style="color:${C.tan};font-size:14px;line-height:1.8;margin:0 0 24px;">${intr}</p>
     ${detailsTable(rows, !isJa)}
-    ${c ? courseBlock(c, lang) : standardPolicy(lang)}
+    ${c ? courseBlock(c, lang, now) : standardPolicy(lang)}
   </td></tr>`;
 }
 
-/** Full HTML email for a reservation. */
-export function renderEmail(kind: EmailKind, r: EmailReservation, cancelUrl: string): string {
+/** Full HTML email for a reservation. `now` decides whether the course deadline is shown as upcoming or passed. */
+export function renderEmail(kind: EmailKind, r: EmailReservation, cancelUrl: string, now: number = Date.now()): string {
   const c = courseInfo(r);
   const h = heading(kind);
   return `<!DOCTYPE html>
@@ -188,8 +194,8 @@ export function renderEmail(kind: EmailKind, r: EmailReservation, cancelUrl: str
           <h1 style="color:${C.cream};font-size:26px;font-weight:normal;margin:0 0 4px;">${h.ja}</h1>
           <h2 style="color:${C.tan};font-size:16px;font-weight:normal;margin:0;">${h.en}</h2>
         </td></tr>
-        ${languageSection('ja', kind, r, c)}
-        ${languageSection('en', kind, r, c)}
+        ${languageSection('ja', kind, r, c, now)}
+        ${languageSection('en', kind, r, c, now)}
         <tr><td style="padding:0 48px 32px;">
           <div style="background:rgba(255,255,255,0.05);border:1px solid ${C.line};border-radius:12px;padding:24px;">
             <p style="color:${C.tan};font-size:12px;letter-spacing:1px;margin:0 0 4px;">ご予約のキャンセルはこちら</p>
