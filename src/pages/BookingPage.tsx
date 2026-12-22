@@ -13,6 +13,7 @@ import { supabase } from '../lib/supabase';
 import { buildTableGraph, physicalTables } from '../lib/tableGraph';
 import { assignCycle } from '../lib/assignTables';
 import { fetchBookingSnapshot } from '../lib/bookingSnapshot';
+import { startAt, COURSE_FREE_CANCEL_HOURS } from '../../supabase/functions/_shared/reservationEmail';
 import type { Reservation, TableGraph, TableAssignment } from '../lib/types';
 
 const SQUARE_APP_ID = (import.meta as any).env.VITE_SQUARE_APPLICATION_ID ?? '';
@@ -42,6 +43,12 @@ function isSameDayCutoffPassed(dateStr: string): boolean {
   const jstToday = `${parts.year}-${parts.month}-${parts.day}`;
   const jstNow = `${parts.hour}:${parts.minute}`;
   return dateStr === jstToday && jstNow >= SAME_DAY_CUTOFF;
+}
+
+// Course bookings close when the free-cancellation window (72h before the seating, JST) closes.
+// Shared with the emails and the cancel page so all three state the same rule.
+function isCourseCutoffPassed(dateStr: string, time: string): boolean {
+  return startAt(dateStr, time).getTime() - Date.now() <= COURSE_FREE_CANCEL_HOURS * 3600_000;
 }
 
 const MAX_BOOKING_DATE = (() => {
@@ -392,6 +399,10 @@ export default function BookingPage() {
         setError(SAME_DAY_CLOSED_MSG);
         return;
       }
+      if (formData.course && isCourseCutoffPassed(formData.date, formData.time)) {
+        setError('Course reservations must be made more than 72 hours before your reservation time. Please go back and choose "No course". / コースのご予約はご予約時間の72時間前までとなります。戻って「コースなし」をお選びください。');
+        return;
+      }
       const selectedMonth = parseISO(formData.date).getMonth();
       if (selectedMonth >= 3 && selectedMonth <= 10) {
         setError('Karabina is only open December through March. / カラビナは12月〜3月のみ営業しています。');
@@ -497,12 +508,10 @@ export default function BookingPage() {
   };
 
   const selectedCycle = formData.cycle ? (parseInt(formData.cycle) as 1 | 2) : null;
-  const courseDeadlinePassed = (() => {
-    if (!formData.date) return true;
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const resDate = parseISO(formData.date);
-    return Math.floor((resDate.getTime() - today.getTime()) / 86400000) < 3;
-  })();
+  // Courses must be booked more than 72h before the seating (ingredients are bought in advance).
+  // Before a time is picked, the earliest seating that day (18:00) is used.
+  const courseDeadlinePassed = !formData.date ||
+    isCourseCutoffPassed(formData.date, formData.time || (selectedCycle === 2 ? '20:00' : '18:00'));
   const courseAvailableForCycle =
     selectedCycle !== null &&
     !courseDeadlinePassed &&
@@ -875,8 +884,8 @@ export default function BookingPage() {
 
                     {courseDeadlinePassed ? (
                       <div className="bg-white/5 border border-cream/10 rounded-xl px-4 py-3 text-sm text-cream/50 space-y-0.5">
-                        <p>Course reservations must be made at least 3 days in advance.</p>
-                        <p className="opacity-75">コースのご予約は3日前までとなります。</p>
+                        <p>Course reservations must be made more than 72 hours before your reservation time.</p>
+                        <p className="opacity-75">コースのご予約はご予約時間の72時間前までとなります。</p>
                       </div>
                     ) : !courseAvailableForCycle ? (
                       <div className="bg-white/5 border border-cream/10 rounded-xl px-4 py-3 text-sm text-cream/50 space-y-0.5">
@@ -974,8 +983,8 @@ export default function BookingPage() {
 
                         {formData.course && (
                           <div className="bg-orange/10 border border-orange/20 rounded-xl px-4 py-3 text-xs text-orange/80 leading-relaxed space-y-1">
-                            <p><strong>Cancellation:</strong> Course reservations are subject to a 100% cancellation fee regardless of notice period.</p>
-                            <p className="opacity-80">コースのキャンセルは予告期間に関わらず100%のキャンセル料が発生します。</p>
+                            <p><strong>Cancellation:</strong> Free until 72 hours before your reservation time. After that, or in the case of a no-show, 100% of the course price is charged (we purchase ingredients in advance).</p>
+                            <p className="opacity-80">ご予約時間の72時間前まで無料でキャンセルいただけます。それ以降のキャンセル、またはご来店がない場合は、食材仕入れのためコース料金の100%を申し受けます。</p>
                             <p className="mt-1 opacity-70">All guests in your party will receive the same course. / ご同席の方全員、同じコースをお選びください。</p>
                           </div>
                         )}

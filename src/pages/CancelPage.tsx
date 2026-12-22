@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Check, AlertCircle, Calendar, Clock, Users, X } from 'lucide-react';
+import { Check, AlertCircle, Calendar, Clock, Users, X, UtensilsCrossed } from 'lucide-react';
 import { useParams, Link } from 'react-router-dom';
 import { Nav } from '../components/Nav';
 import { Footer } from '../components/Footer';
 import { supabase } from '../lib/supabase';
+import { courseInfo } from '../../supabase/functions/_shared/reservationEmail';
 
 type PageState = 'loading' | 'found' | 'already-cancelled' | 'not-found' | 'cancelled' | 'error';
 
@@ -16,7 +17,14 @@ interface ReservationInfo {
   arrival_time: string;
   party_size: number;
   status: string;
+  course_menu: 'casual' | 'premium' | null;
+  course_guest_count: number | null;
 }
+
+const fmtJst = (d: Date, locale: 'ja-JP' | 'en-GB') =>
+  new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(d);
 
 export default function CancelPage() {
   const { token } = useParams<{ token: string }>();
@@ -153,6 +161,9 @@ export default function CancelPage() {
   }
 
   // pageState === 'found'
+  const course = courseInfo(reservation!);
+  const courseFeeApplies = course !== null && Date.now() >= course.freeCancelUntil.getTime();
+
   return shell(
     <>
       <div className="space-y-2">
@@ -175,15 +186,42 @@ export default function CancelPage() {
           <Users className="w-4 h-4 opacity-40 shrink-0" />
           <span className="opacity-80">{reservation!.party_size} {reservation!.party_size === 1 ? 'guest' : 'guests'}</span>
         </div>
+        {course && (
+          <div className="flex items-center gap-3 text-sm">
+            <UtensilsCrossed className="w-4 h-4 opacity-40 shrink-0" />
+            <span className="opacity-80">
+              {course.nameEn} / {course.nameJa} — ¥{course.unitPrice.toLocaleString()} × {course.guests} = ¥{course.total.toLocaleString()}
+            </span>
+          </div>
+        )}
       </div>
 
-      <div className="bg-orange/10 border border-orange/20 rounded-xl p-4">
-        <p className="text-xs text-orange leading-relaxed">
-          <AlertCircle className="w-3 h-3 inline mr-1" />
-          Cancellations within 24 hours of your reservation will incur a fee of ¥3,000 per person. Guests not arriving within 30 minutes of their reservation time will also be charged.
-          <br /><span className="opacity-70">前日24時間以内のキャンセルはお一人様¥3,000のキャンセル料が発生します。また、予約時間から30分以内にご来店がない場合も同様に請求されます。</span>
-        </p>
-      </div>
+      {course ? (
+        <div className={courseFeeApplies ? "bg-red-500/15 border border-red-400/40 rounded-xl p-4" : "bg-orange/10 border border-orange/20 rounded-xl p-4"}>
+          <p className={courseFeeApplies ? "text-xs text-red-200 leading-relaxed" : "text-xs text-orange leading-relaxed"}>
+            <AlertCircle className="w-3 h-3 inline mr-1" />
+            {courseFeeApplies ? (
+              <>
+                <strong>Your free cancellation period has ended</strong> ({fmtJst(course.freeCancelUntil, 'en-GB')} JST). If you cancel now, 100% of the course price (¥{course.total.toLocaleString()}) will be charged.
+                <br /><span className="opacity-80">無料キャンセル期限（{fmtJst(course.freeCancelUntil, 'ja-JP')}）を過ぎています。今キャンセルされる場合、コース料金の100%（¥{course.total.toLocaleString()}）を申し受けます。</span>
+              </>
+            ) : (
+              <>
+                Course reservations can be cancelled free of charge until <strong>{fmtJst(course.freeCancelUntil, 'en-GB')} JST</strong> (72 hours before). After that, or for a no-show, 100% of the course price (¥{course.total.toLocaleString()}) is charged.
+                <br /><span className="opacity-80">コースは<strong>{fmtJst(course.freeCancelUntil, 'ja-JP')}</strong>（ご予約時間の72時間前）まで無料でキャンセルいただけます。それ以降、またはご来店がない場合は、コース料金の100%（¥{course.total.toLocaleString()}）を申し受けます。</span>
+              </>
+            )}
+          </p>
+        </div>
+      ) : (
+        <div className="bg-orange/10 border border-orange/20 rounded-xl p-4">
+          <p className="text-xs text-orange leading-relaxed">
+            <AlertCircle className="w-3 h-3 inline mr-1" />
+            Cancellations within 24 hours of your reservation will incur a fee of ¥3,000 per person. Guests not arriving within 30 minutes of their reservation time will also be charged.
+            <br /><span className="opacity-70">前日24時間以内のキャンセルはお一人様¥3,000のキャンセル料が発生します。また、予約時間から30分以内にご来店がない場合も同様に請求されます。</span>
+          </p>
+        </div>
+      )}
 
       {!showConfirm ? (
         <div className="flex flex-col gap-3">
