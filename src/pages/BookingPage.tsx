@@ -13,7 +13,7 @@ import { supabase } from '../lib/supabase';
 import { buildTableGraph, physicalTables } from '../lib/tableGraph';
 import { assignCycle } from '../lib/assignTables';
 import { fetchBookingSnapshot } from '../lib/bookingSnapshot';
-import { startAt, COURSE_FREE_CANCEL_HOURS } from '../../supabase/functions/_shared/reservationEmail';
+import { startAt, courseInfo, COURSE_FREE_CANCEL_HOURS } from '../../supabase/functions/_shared/reservationEmail';
 import type { Reservation, TableGraph, TableAssignment } from '../lib/types';
 
 const SQUARE_APP_ID = (import.meta as any).env.VITE_SQUARE_APPLICATION_ID ?? '';
@@ -50,6 +50,11 @@ function isSameDayCutoffPassed(dateStr: string): boolean {
 function isCourseCutoffPassed(dateStr: string, time: string): boolean {
   return startAt(dateStr, time).getTime() - Date.now() <= COURSE_FREE_CANCEL_HOURS * 3600_000;
 }
+
+const fmtJst = (d: Date, locale: 'ja-JP' | 'en-GB') =>
+  new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(d);
 
 const MAX_BOOKING_DATE = (() => {
   const d = new Date();
@@ -244,7 +249,7 @@ export default function BookingPage() {
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
     if (name === 'date' || name === 'partySize') {
-      setFormData(prev => ({ ...prev, [name]: value, time: '', cycle: '', course: '' }));
+      setFormData(prev => ({ ...prev, [name]: value, time: '', cycle: '', course: '', policyAgreed: prev.course ? false : prev.policyAgreed }));
     } else {
       setFormData(prev => ({ ...prev, [name]: value }));
     }
@@ -254,7 +259,7 @@ export default function BookingPage() {
   };
 
   const handleTimeClick = (time: string, cycle: '1' | '2') => {
-    setFormData(prev => ({ ...prev, time, cycle, course: '' }));
+    setFormData(prev => ({ ...prev, time, cycle, course: '', policyAgreed: prev.course ? false : prev.policyAgreed }));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -512,6 +517,21 @@ export default function BookingPage() {
   // Before a time is picked, the earliest seating that day (18:00) is used.
   const courseDeadlinePassed = !formData.date ||
     isCourseCutoffPassed(formData.date, formData.time || (selectedCycle === 2 ? '20:00' : '18:00'));
+  // Cancellation policy the guest agrees to: the course rule with their real figures when a course
+  // is selected (the whole party takes the course online), otherwise the standard ¥3,000 rule.
+  const selectedCourse = formData.course && formData.date
+    ? courseInfo({
+        name: '', date: formData.date, arrival_time: formData.time || (selectedCycle === 2 ? '20:00' : '18:00'),
+        party_size: parseInt(formData.partySize), course_menu: formData.course, course_guest_count: parseInt(formData.partySize),
+      })
+    : null;
+  const policyText = selectedCourse
+    ? {
+        en: `${selectedCourse.nameEn}: ¥${selectedCourse.unitPrice.toLocaleString()} × ${selectedCourse.guests} = ¥${selectedCourse.total.toLocaleString()}. Free cancellation until ${fmtJst(selectedCourse.freeCancelUntil, 'en-GB')} (JST), 72 hours before your reservation. After that, or in the case of a no-show, 100% of the course price (¥${selectedCourse.total.toLocaleString()}) will be charged. Guests who have not arrived within 30 minutes of their reservation time will be considered a no-show.`,
+        jp: `${selectedCourse.nameJa}：¥${selectedCourse.unitPrice.toLocaleString()} × ${selectedCourse.guests}名 = ¥${selectedCourse.total.toLocaleString()}。${fmtJst(selectedCourse.freeCancelUntil, 'ja-JP')}（ご予約時間の72時間前）まで無料でキャンセルいただけます。それ以降のキャンセル、またはご来店がない場合は、コース料金の100%（¥${selectedCourse.total.toLocaleString()}）を申し受けます。予約時間から30分以内にご来店がない場合はノーショーとみなされます。`,
+      }
+    : { en: tEn('booking.policy.en'), jp: tJp('booking.policy.jp') };
+
   const courseAvailableForCycle =
     selectedCycle !== null &&
     !courseDeadlinePassed &&
@@ -896,7 +916,7 @@ export default function BookingPage() {
                       <div className="space-y-3">
                         {/* Casual course card */}
                         <div
-                          onClick={() => setFormData(prev => ({ ...prev, course: prev.course === 'casual' ? '' : 'casual' }))}
+                          onClick={() => setFormData(prev => ({ ...prev, course: prev.course === 'casual' ? '' : 'casual', policyAgreed: false }))}
                           className={cn(
                             "cursor-pointer border-2 rounded-2xl p-4 transition-all",
                             formData.course === 'casual' ? "border-orange/60 bg-white/5" : "border-cream/10 hover:border-cream/30"
@@ -934,7 +954,7 @@ export default function BookingPage() {
 
                         {/* Premium course card */}
                         <div
-                          onClick={() => setFormData(prev => ({ ...prev, course: prev.course === 'premium' ? '' : 'premium' }))}
+                          onClick={() => setFormData(prev => ({ ...prev, course: prev.course === 'premium' ? '' : 'premium', policyAgreed: false }))}
                           className={cn(
                             "cursor-pointer border-2 rounded-2xl p-4 transition-all",
                             formData.course === 'premium' ? "border-orange/60 bg-white/5" : "border-cream/10 hover:border-cream/30"
@@ -972,7 +992,7 @@ export default function BookingPage() {
 
                         {/* No course option */}
                         <div
-                          onClick={() => setFormData(prev => ({ ...prev, course: '' }))}
+                          onClick={() => setFormData(prev => ({ ...prev, course: '', policyAgreed: prev.course ? false : prev.policyAgreed }))}
                           className={cn(
                             "cursor-pointer border-2 rounded-2xl px-4 py-3 transition-all text-sm",
                             formData.course === '' ? "border-cream/30 bg-white/5 text-cream/80" : "border-cream/10 hover:border-cream/20 text-cream/50"
@@ -1022,8 +1042,8 @@ export default function BookingPage() {
                       </span>
                     </h3>
                     <div className="space-y-3">
-                      <p className="text-sm italic opacity-80 leading-relaxed font-sans">{tEn('booking.policy.en')}</p>
-                      <p className="text-sm italic opacity-80 leading-relaxed">{tJp('booking.policy.jp')}</p>
+                      <p className="text-sm italic opacity-80 leading-relaxed font-sans">{policyText.en}</p>
+                      <p className="text-sm italic opacity-80 leading-relaxed">{policyText.jp}</p>
                     </div>
                   </div>
 
@@ -1170,9 +1190,9 @@ export default function BookingPage() {
                 <div className="text-xs text-orange font-medium leading-relaxed space-y-1">
                   <p>
                     <AlertCircle className="w-3 h-3 inline mr-1" />
-                    <strong>{tEn('booking.summary.warning')}:</strong> {tEn('booking.policy.en')}
+                    <strong>{tEn('booking.summary.warning')}:</strong> {policyText.en}
                   </p>
-                  <p className="opacity-80">{tJp('booking.policy.jp')}</p>
+                  <p className="opacity-80">{policyText.jp}</p>
                 </div>
               </div>
 
